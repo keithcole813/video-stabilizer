@@ -1,0 +1,109 @@
+name: Build macOS DMG (Intel)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    # macos-13 is the last Intel (x86_64) GitHub-hosted runner image.
+    runs-on: macos-13
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: |
+          VERSION="$(cat VERSION | tr -d '[:space:]')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg via brew
+        run: brew install ffmpeg
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pyinstaller
+          pip install -r requirements.txt
+
+      # RISK: brew ffmpeg links many shared libraries (libvidstab, x264, ...).
+      # --add-binary copies only the two executables; their dylibs are NOT
+      # bundled by PyInstaller automatically. Try dylibbundler to copy and
+      # re-link the ffmpeg/ffprobe dependencies into the app. If that step
+      # fails, the build still proceeds, but the bundled ffmpeg may not run
+      # on a clean Mac — the launcher falls back to a system/Homebrew ffmpeg
+      # in that case (see desktop_launcher.ensure_working_ffmpeg usage).
+      # The CI result / a real Mac test is what proves this, not this file.
+      - name: Try to bundle ffmpeg dylibs (best effort)
+        continue-on-error: true
+        run: |
+          brew install dylibbundler || true
+          mkdir -p bundled-libs
+          if command -v dylibbundler >/dev/null 2>&1; then
+            dylibbundler -od -b \
+              -x "$(brew --prefix ffmpeg)/bin/ffmpeg" \
+              -x "$(brew --prefix ffmpeg)/bin/ffprobe" \
+              -d bundled-libs -p @executable_path/../Frameworks/ || true
+            ls -lh bundled-libs || true
+          fi
+
+      - name: Build .app with PyInstaller
+        run: |
+          FF_PREFIX=$(brew --prefix ffmpeg)
+          pyinstaller --clean --noconfirm \
+            --name "Video Stabilizer" \
+            --windowed \
+            --onedir \
+            --collect-all certifi \
+            --add-binary "$FF_PREFIX/bin/ffmpeg:." \
+            --add-binary "$FF_PREFIX/bin/ffprobe:." \
+            desktop_launcher.py
+          ls -R "dist/Video Stabilizer.app" | head -80
+
+      - name: Stamp version in Info.plist AND re-sign (required)
+        run: |
+          PLIST="dist/Video Stabilizer.app/Contents/Info.plist"
+          # Any Info.plist edit breaks PyInstaller's seal; re-signing after
+          # the edit is mandatory or Gatekeeper reports the app "damaged".
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.ver.outputs.version }}" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${{ steps.ver.outputs.version }}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ steps.ver.outputs.version }}" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ steps.ver.outputs.version }}" "$PLIST"
+          codesign --force --deep --sign - "dist/Video Stabilizer.app"
+          codesign --verify --deep --strict --verbose=2 "dist/Video Stabilizer.app"
+
+      - name: Create DMG
+        run: |
+          DMG="Video-Stabilizer-v${{ steps.ver.outputs.version }}-macOS-Intel.dmg"
+          rm -f "$DMG"
+          hdiutil create -volname "Video Stabilizer" \
+            -srcfolder "dist/Video Stabilizer.app" \
+            -ov -format UDZO "$DMG"
+          ls -lh "$DMG"
+          echo "DMG=$DMG" >> "$GITHUB_ENV"
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.DMG }}
+          body: |
+            ## Video Stabilizer v${{ steps.ver.outputs.version }} for macOS (Intel)
+            Download the DMG, open it, drag **Video Stabilizer** to Applications.
+            **Unsigned app:** first launch = Right-click (or Control-click) the app > Open, then Open again.
+            Testing build — not 1.0 until Keith says it's done.
+            Target: MacBook Pro 13-inch 2019, Intel Core i5, macOS 15.7.9 Sequoia.
+
+      # NOTE (CrateMatch lesson): do not trust a watcher script alone to call
+      # this build failed/succeeded — check the run's jobs directly:
+      #   gh api repos/<owner>/<repo>/actions/runs/<id>/jobs
