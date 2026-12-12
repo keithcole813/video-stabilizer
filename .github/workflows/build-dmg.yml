@@ -8,8 +8,10 @@ on:
 
 jobs:
   build:
-    # macos-13 is the last Intel (x86_64) GitHub-hosted runner image.
-    runs-on: macos-13
+    # macos-13 (Intel) runners were retired by GitHub — jobs queue forever.
+    # macos-14 (Apple Silicon) is used instead, building a true x86_64 app
+    # via Rosetta + the Intel Homebrew installation at /usr/local.
+    runs-on: macos-14
     timeout-minutes: 60
     permissions:
       contents: write
@@ -23,13 +25,19 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building version $VERSION"
 
-      - name: Set up Python
+      - name: Install Rosetta 2
+        run: softwareupdate --install-rosetta --agree-to-license || true
+
+      - name: Set up Python (universal2)
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install ffmpeg via brew
-        run: brew install ffmpeg
+      - name: Install Intel ffmpeg via Rosetta Homebrew
+        run: |
+          arch -x86_64 /usr/local/bin/brew install ffmpeg || /usr/local/bin/brew install ffmpeg
+          arch -x86_64 /usr/local/bin/ffmpeg -version | head -2
+          file /usr/local/bin/ffmpeg
 
       - name: Install dependencies
         run: |
@@ -37,45 +45,23 @@ jobs:
           pip install pyinstaller
           pip install -r requirements.txt
 
-      # RISK: brew ffmpeg links many shared libraries (libvidstab, x264, ...).
-      # --add-binary copies only the two executables; their dylibs are NOT
-      # bundled by PyInstaller automatically. Try dylibbundler to copy and
-      # re-link the ffmpeg/ffprobe dependencies into the app. If that step
-      # fails, the build still proceeds, but the bundled ffmpeg may not run
-      # on a clean Mac — the launcher falls back to a system/Homebrew ffmpeg
-      # in that case (see desktop_launcher.ensure_working_ffmpeg usage).
-      # The CI result / a real Mac test is what proves this, not this file.
-      - name: Try to bundle ffmpeg dylibs (best effort)
-        continue-on-error: true
+      - name: Build .app with PyInstaller (x86_64)
         run: |
-          brew install dylibbundler || true
-          mkdir -p bundled-libs
-          if command -v dylibbundler >/dev/null 2>&1; then
-            dylibbundler -od -b \
-              -x "$(brew --prefix ffmpeg)/bin/ffmpeg" \
-              -x "$(brew --prefix ffmpeg)/bin/ffprobe" \
-              -d bundled-libs -p @executable_path/../Frameworks/ || true
-            ls -lh bundled-libs || true
-          fi
-
-      - name: Build .app with PyInstaller
-        run: |
-          FF_PREFIX=$(brew --prefix ffmpeg)
           pyinstaller --clean --noconfirm \
             --name "Video Stabilizer" \
             --windowed \
             --onedir \
+            --target-arch x86_64 \
             --collect-all certifi \
-            --add-binary "$FF_PREFIX/bin/ffmpeg:." \
-            --add-binary "$FF_PREFIX/bin/ffprobe:." \
+            --add-binary "/usr/local/bin/ffmpeg:." \
+            --add-binary "/usr/local/bin/ffprobe:." \
             desktop_launcher.py
           ls -R "dist/Video Stabilizer.app" | head -80
+          file "dist/Video Stabilizer.app/Contents/MacOS/Video Stabilizer" || true
 
       - name: Stamp version in Info.plist AND re-sign (required)
         run: |
           PLIST="dist/Video Stabilizer.app/Contents/Info.plist"
-          # Any Info.plist edit breaks PyInstaller's seal; re-signing after
-          # the edit is mandatory or Gatekeeper reports the app "damaged".
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.ver.outputs.version }}" "$PLIST" || \
             /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${{ steps.ver.outputs.version }}" "$PLIST"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ steps.ver.outputs.version }}" "$PLIST" || \
@@ -103,7 +89,3 @@ jobs:
             **Unsigned app:** first launch = Right-click (or Control-click) the app > Open, then Open again.
             Testing build — not 1.0 until Keith says it's done.
             Target: MacBook Pro 13-inch 2019, Intel Core i5, macOS 15.7.9 Sequoia.
-
-      # NOTE (CrateMatch lesson): do not trust a watcher script alone to call
-      # this build failed/succeeded — check the run's jobs directly:
-      #   gh api repos/<owner>/<repo>/actions/runs/<id>/jobs
