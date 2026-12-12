@@ -33,11 +33,24 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Intel ffmpeg via Rosetta Homebrew
+      - name: Diagnostics (runner layout)
         run: |
-          arch -x86_64 /usr/local/bin/brew install ffmpeg || /usr/local/bin/brew install ffmpeg
-          arch -x86_64 /usr/local/bin/ffmpeg -version | head -2
-          file /usr/local/bin/ffmpeg
+          uname -m
+          ls /usr/local/bin/brew 2>/dev/null || echo "no Intel brew at /usr/local"
+          ls /opt/homebrew/bin/brew 2>/dev/null || echo "no ARM brew at /opt/homebrew"
+          which python3; python3 -c "import platform; print(platform.machine())"
+
+      - name: Download static Intel (x86_64) ffmpeg + ffprobe
+        run: |
+          mkdir -p bin-intel
+          cd bin-intel
+          curl -L -o ffmpeg.zip "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip"
+          curl -L -o ffprobe.zip "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip"
+          unzip -o ffmpeg.zip
+          unzip -o ffprobe.zip
+          chmod +x ffmpeg ffprobe
+          file ffmpeg ffprobe
+          ./ffmpeg -version | head -2 || arch -x86_64 ./ffmpeg -version | head -2
 
       - name: Install dependencies
         run: |
@@ -53,8 +66,8 @@ jobs:
             --onedir \
             --target-arch x86_64 \
             --collect-all certifi \
-            --add-binary "/usr/local/bin/ffmpeg:." \
-            --add-binary "/usr/local/bin/ffprobe:." \
+            --add-binary "bin-intel/ffmpeg:." \
+            --add-binary "bin-intel/ffprobe:." \
             desktop_launcher.py
           ls -R "dist/Video Stabilizer.app" | head -80
           file "dist/Video Stabilizer.app/Contents/MacOS/Video Stabilizer" || true
