@@ -9,9 +9,9 @@ on:
 jobs:
   build:
     # macos-13 (Intel) runners were retired by GitHub — jobs queue forever.
-    # macos-14 (Apple Silicon) is used instead, building a true x86_64 app
+    # macos-15 (Apple Silicon, current standard image) is used instead, building a true x86_64 app
     # via Rosetta + the Intel Homebrew installation at /usr/local.
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: write
