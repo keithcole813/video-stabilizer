@@ -43,9 +43,9 @@ jobs:
       - name: Install Intel ffmpeg (Rosetta Homebrew) + verify vidstab
         run: |
           if [ ! -x /usr/local/bin/brew ]; then
-            arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            NONINTERACTIVE=1 arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
           fi
-          arch -x86_64 /usr/local/bin/brew install ffmpeg
+          HOMEBREW_NO_AUTO_UPDATE=1 arch -x86_64 /usr/local/bin/brew install ffmpeg
           mkdir -p bin-intel
           cp /usr/local/bin/ffmpeg /usr/local/bin/ffprobe bin-intel/
           file bin-intel/ffmpeg bin-intel/ffprobe
