@@ -40,17 +40,16 @@ jobs:
           ls /opt/homebrew/bin/brew 2>/dev/null || echo "no ARM brew at /opt/homebrew"
           which python3; python3 -c "import platform; print(platform.machine())"
 
-      - name: Download static Intel (x86_64) ffmpeg + ffprobe
+      - name: Install Intel ffmpeg (Rosetta Homebrew) + verify vidstab
         run: |
+          if [ ! -x /usr/local/bin/brew ]; then
+            arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+          fi
+          arch -x86_64 /usr/local/bin/brew install ffmpeg
           mkdir -p bin-intel
-          cd bin-intel
-          curl -L -o ffmpeg.zip "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip"
-          curl -L -o ffprobe.zip "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip"
-          unzip -o ffmpeg.zip
-          unzip -o ffprobe.zip
-          chmod +x ffmpeg ffprobe
-          file ffmpeg ffprobe
-          ./ffmpeg -version | head -2 || arch -x86_64 ./ffmpeg -version | head -2
+          cp /usr/local/bin/ffmpeg /usr/local/bin/ffprobe bin-intel/
+          file bin-intel/ffmpeg bin-intel/ffprobe
+          arch -x86_64 ./bin-intel/ffmpeg -hide_banner -filters 2>/dev/null | grep -i vidstab
 
       - name: Install dependencies
         run: |
@@ -71,6 +70,19 @@ jobs:
             desktop_launcher.py
           ls -R "dist/Video Stabilizer.app" | head -80
           file "dist/Video Stabilizer.app/Contents/MacOS/Video Stabilizer" || true
+
+      - name: Bundle ffmpeg dylibs into the app (dylibbundler)
+        run: |
+          brew install dylibbundler || true
+          APP="dist/Video Stabilizer.app"
+          FF=$(find "$APP" -name ffmpeg -type f | head -1)
+          FP=$(find "$APP" -name ffprobe -type f | head -1)
+          echo "ffmpeg in bundle: $FF"
+          echo "ffprobe in bundle: $FP"
+          dylibbundler -od -b -x "$FF" -d "$APP/Contents/Frameworks/" -p @executable_path/../Frameworks/
+          dylibbundler -od -b -x "$FP" -d "$APP/Contents/Frameworks/" -p @executable_path/../Frameworks/
+          ls "$APP/Contents/Frameworks/" | head -30
+          arch -x86_64 "$FF" -version | head -1 || true
 
       - name: Stamp version in Info.plist AND re-sign (required)
         run: |
